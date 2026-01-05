@@ -6,6 +6,8 @@ import pytz
 import pandas as pd
 import os
 from datetime import datetime, timedelta
+from typing import Union
+
 from tqdm.auto import tqdm
 import itertools
 import timeit
@@ -229,7 +231,7 @@ class ExchangeDataManager:
                 if tests == 3:
                     raise TooManyError
 
-    async def is_data_missing(self, file_name, last_dt, start_date) -> bool | datetime:
+    async def is_data_missing(self, file_name, last_dt, start_date) -> Union[bool, datetime]:
 
         await self.exchange.close()
 

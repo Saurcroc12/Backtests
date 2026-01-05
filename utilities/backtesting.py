@@ -237,33 +237,42 @@ def plot_bar_by_month(df_days):
     current_year_array = []
     while current_year != last_year or current_month-1 != last_month:
         date_string = str(current_year) + "-" + str(current_month)
-        
-        monthly_perf = (df_days.loc[date_string]['wallet'].iloc[-1] - df_days.loc[date_string]['wallet'].iloc[0]) / df_days.loc[date_string]['wallet'].iloc[0]
-        monthly_row = {
-            'date': str(datetime.date(1900, current_month, 1).strftime('%B')),
-            'result': round(monthly_perf*100)
-        }
-        if monthly_row["result"] >= 0:
-            custom_palette[str(datetime.date(1900, current_month, 1).strftime('%B'))] = 'g'
-        else:
-            custom_palette[str(datetime.date(1900, current_month, 1).strftime('%B'))] = 'r'
-        current_year_array.append(monthly_row)
+
+        try:
+            monthly_perf = (df_days.loc[date_string]['wallet'].iloc[-1] - df_days.loc[date_string]['wallet'].iloc[0]) / df_days.loc[date_string]['wallet'].iloc[0]
+            monthly_row = {
+                'date': str(datetime.date(1900, current_month, 1).strftime('%B')),
+                'result': round(monthly_perf*100)
+            }
+            if monthly_row["result"] >= 0:
+                custom_palette[str(datetime.date(1900, current_month, 1).strftime('%B'))] = 'g'
+            else:
+                custom_palette[str(datetime.date(1900, current_month, 1).strftime('%B'))] = 'r'
+            current_year_array.append(monthly_row)
+        except KeyError:
+            # Skip months that don't exist in the data
+            pass
         # print(monthly_perf*100) 
         if ((current_month == 12) or (current_month == last_month and current_year == last_year)):
-            current_df = pd.DataFrame(current_year_array)
-            # print(current_df)
-            g = sns.barplot(data=current_df,x='date',y='result', palette=custom_palette)
-            for index, row in current_df.iterrows():
-                if row.result >= 0:
-                    g.text(row.name,row.result, '+'+str(round(row.result))+'%', color='black', ha="center", va="bottom")
-                else:
-                    g.text(row.name,row.result, '-'+str(round(row.result))+'%', color='black', ha="center", va="top")
-            g.set_title(str(current_year) + ' performance in %')
-            g.set(xlabel=current_year, ylabel='performance %')
-            
-            year_result = (df_days.loc[str(current_year)]['wallet'].iloc[-1] - df_days.loc[str(current_year)]['wallet'].iloc[0]) / df_days.loc[str(current_year)]['wallet'].iloc[0]
-            print("----- " + str(current_year) +" Cumulative Performances: " + str(round(year_result*100,2)) + "% -----")
-            plt.show()
+            if len(current_year_array) > 0:  # Only plot if we have data for this year
+                current_df = pd.DataFrame(current_year_array)
+                # print(current_df)
+                g = sns.barplot(data=current_df,x='date',y='result', palette=custom_palette)
+                for index, row in current_df.iterrows():
+                    if row.result >= 0:
+                        g.text(row.name,row.result, '+'+str(round(row.result))+'%', color='black', ha="center", va="bottom")
+                    else:
+                        g.text(row.name,row.result, '-'+str(round(row.result))+'%', color='black', ha="center", va="top")
+                g.set_title(str(current_year) + ' performance in %')
+                g.set(xlabel=current_year, ylabel='performance %')
+
+                try:
+                    year_result = (df_days.loc[str(current_year)]['wallet'].iloc[-1] - df_days.loc[str(current_year)]['wallet'].iloc[0]) / df_days.loc[str(current_year)]['wallet'].iloc[0]
+                    print("----- " + str(current_year) +" Cumulative Performances: " + str(round(year_result*100,2)) + "% -----")
+                except KeyError:
+                    # Skip years that don't have complete data
+                    pass
+                plt.show()
 
             current_year_array = []
         
