@@ -1,5 +1,4 @@
 import asyncio
-from posixpath import dirname
 from pathlib import Path
 import ccxt.async_support as ccxt
 import pytz
@@ -89,10 +88,10 @@ class ExchangeDataManager:
 
         self.exchange = self.exchange_dict["ccxt_object"]
 
+        # Point to backtest_tools root instead of utilities directory
+        project_root = Path(__file__).resolve().parent.parent
         self.path_data = str(
-            Path(
-                os.path.join(dirname(__file__), self.path_download, self.exchange_name)
-            ).resolve()
+            (project_root / self.path_download / self.exchange_name).resolve()
         )
         os.makedirs(self.path_data, exist_ok=True)
         self.pbar = None
