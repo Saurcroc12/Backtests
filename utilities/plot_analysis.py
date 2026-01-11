@@ -126,12 +126,20 @@ def plot_exposition_over_time(df_days):
     ax_left[2].plot(df_days['short_exposition'], color='red', lw=1)
     plt.show()
     
-def plot_futur_simulations(df_trades, trades_multiplier, trades_to_forecast, number_of_simulations, true_trades_to_show, show_all_simulations=False):
+def plot_futur_simulations(df_trades, trades_multiplier, trades_to_forecast, number_of_simulations, true_trades_to_show, show_all_simulations=False, use_all_trades=True):
     sns.set_style("darkgrid")
     sns.set(rc={'figure.figsize':(17,8)})
     inital_wallet = df_trades.iloc[-1]['wallet']
-    number_of_trade_last_year = len(df_trades[df_trades["close_date"]>datetime.datetime.now()-datetime.timedelta(days=365)])
-    mean_trades_per_day = number_of_trade_last_year/365
+
+    # Use all trades or just last year for calculating trade frequency
+    if use_all_trades:
+        total_trades = len(df_trades)
+        total_days = (df_trades.iloc[-1]["close_date"] - df_trades.iloc[0]["close_date"]).days
+        mean_trades_per_day = total_trades / total_days if total_days > 0 else 1
+    else:
+        number_of_trade_last_year = len(df_trades[df_trades["close_date"]>datetime.datetime.now()-datetime.timedelta(days=365)])
+        mean_trades_per_day = number_of_trade_last_year/365
+
     start_date = df_trades.iloc[-1]["close_date"]
     time_list = [(start_date:=start_date+datetime.timedelta(hours=int(24/mean_trades_per_day))) for x in range(trades_to_forecast)]
     trades_pool = list(df_trades["trade_result_pct_wallet"] + 1) * trades_multiplier

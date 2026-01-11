@@ -11,27 +11,72 @@ class Strategy:
         df_list,
         oldest_pair,
         type=["long"],
+        typeActivatedAboveMA200=None,
+        typeActivatedBelowMA200=None,
+        use_partial_exit=False,
+        partial_exit_percentages=None,
         params={},
     ):
         self.df_list = df_list
         self.oldest_pair = oldest_pair
         self.use_long = True if "long" in type else False
         self.use_short = True if "short" in type else False
+        # MA200-based type filtering
+        self.typeActivatedAboveMA200 = typeActivatedAboveMA200 if typeActivatedAboveMA200 is not None else type
+        self.typeActivatedBelowMA200 = typeActivatedBelowMA200 if typeActivatedBelowMA200 is not None else type
+        # Partial exit configuration
+        self.use_partial_exit = use_partial_exit
+        self.partial_exit_percentages = partial_exit_percentages
         self.params = params
 
-        # Validate position weights for each pair
+        # Validate envelope configuration and position weights
         for pair in params:
+            mode = params[pair].get("envelope_mode", "fixed")
+
+            if mode == "fixed":
+                if "envelopes" not in params[pair]:
+                    raise ValueError(f"envelope_mode='fixed' requires 'envelopes' for {pair}")
+                num_levels = len(params[pair]["envelopes"])
+
+            elif mode == "dynamic_atr":
+                if "atr_multipliers" not in params[pair]:
+                    raise ValueError(f"envelope_mode='dynamic_atr' requires 'atr_multipliers' for {pair}")
+                if "atr_window" not in params[pair]:
+                    raise ValueError(f"envelope_mode='dynamic_atr' requires 'atr_window' for {pair}")
+                num_levels = len(params[pair]["atr_multipliers"])
+
+            elif mode == "dynamic_bollinger":
+                if "bollinger_multipliers" not in params[pair]:
+                    raise ValueError(f"envelope_mode='dynamic_bollinger' requires 'bollinger_multipliers' for {pair}")
+                if "bollinger_window" not in params[pair]:
+                    raise ValueError(f"envelope_mode='dynamic_bollinger' requires 'bollinger_window' for {pair}")
+                num_levels = len(params[pair]["bollinger_multipliers"])
+            else:
+                raise ValueError(f"Invalid envelope_mode '{mode}' for {pair}")
+
+            # Validate position_weights match envelope count
             if "position_weights" in params[pair]:
                 weights = params[pair]["position_weights"]
-                if len(weights) != len(params[pair]["envelopes"]):
+                if len(weights) != num_levels:
                     raise ValueError(
                         f"position_weights length ({len(weights)}) must match "
-                        f"envelopes length ({len(params[pair]['envelopes'])}) for {pair}"
+                        f"number of envelope levels ({num_levels}) for {pair}"
                     )
                 if abs(sum(weights) - 1.0) > 0.001:
                     raise ValueError(
                         f"position_weights must sum to 1.0 (currently {sum(weights)}) for {pair}"
                     )
+
+    def _get_num_levels(self, params):
+        """Helper function to get number of envelope levels based on mode"""
+        mode = params.get("envelope_mode", "fixed")
+        if mode == "fixed":
+            return len(params["envelopes"])
+        elif mode == "dynamic_atr":
+            return len(params["atr_multipliers"])
+        elif mode == "dynamic_bollinger":
+            return len(params["bollinger_multipliers"])
+        return 3  # Default fallback
 
     def populate_indicators(self):
         for pair in self.df_list:
@@ -53,10 +98,64 @@ class Strategy:
             df["ma_base"] = ta.trend.sma_indicator(
                 close=src, window=params["ma_base_window"]
             ).shift(1)
-            high_envelopes = [round(1 / (1 - e) - 1, 3) for e in params["envelopes"]]
-            for i in range(1, len(params["envelopes"]) + 1):
-                df[f"ma_high_{i}"] = df["ma_base"] * (1 + high_envelopes[i - 1])
-                df[f"ma_low_{i}"] = df["ma_base"] * (1 - params["envelopes"][i - 1])
+
+            # -- MA200 for LONG/SHORT filtering --
+            df["ma_200"] = ta.trend.sma_indicator(
+                close=df["close"], window=200
+            ).shift(1)
+
+            # -- ENVELOPE MODE SELECTION --
+            mode = params.get("envelope_mode", "fixed")
+
+            if mode == "fixed":
+                # Mode FIXED: Enveloppes en pourcentage fixe
+                high_envelopes = [round(1 / (1 - e) - 1, 3) for e in params["envelopes"]]
+                num_levels = len(params["envelopes"])
+
+                for i in range(1, num_levels + 1):
+                    df[f"ma_high_{i}"] = df["ma_base"] * (1 + high_envelopes[i - 1])
+                    df[f"ma_low_{i}"] = df["ma_base"] * (1 - params["envelopes"][i - 1])
+
+            elif mode == "dynamic_atr":
+                # Mode DYNAMIC ATR: Enveloppes basées sur l'ATR
+                atr = ta.volatility.average_true_range(
+                    high=df["high"],
+                    low=df["low"],
+                    close=df["close"],
+                    window=params["atr_window"]
+                ).shift(1)
+
+                num_levels = len(params["atr_multipliers"])
+
+                for i in range(1, num_levels + 1):
+                    multiplier = params["atr_multipliers"][i - 1]
+                    df[f"ma_high_{i}"] = df["ma_base"] + (atr * multiplier)
+                    df[f"ma_low_{i}"] = df["ma_base"] - (atr * multiplier)
+
+            elif mode == "dynamic_bollinger":
+                # Mode DYNAMIC BOLLINGER: Enveloppes basées sur Bollinger Bands
+                bb_indicator = ta.volatility.BollingerBands(
+                    close=src,
+                    window=params["bollinger_window"],
+                    window_dev=params["bollinger_std"]
+                )
+
+                bb_high = bb_indicator.bollinger_hband().shift(1)
+                bb_low = bb_indicator.bollinger_lband().shift(1)
+
+                # Calculer les distances depuis ma_base
+                distance_high = bb_high - df["ma_base"]
+                distance_low = df["ma_base"] - bb_low
+
+                num_levels = len(params["bollinger_multipliers"])
+
+                for i in range(1, num_levels + 1):
+                    multiplier = params["bollinger_multipliers"][i - 1]
+                    df[f"ma_high_{i}"] = df["ma_base"] + (distance_high * multiplier)
+                    df[f"ma_low_{i}"] = df["ma_base"] - (distance_low * multiplier)
+
+            # Shift des enveloppes (pour toutes les méthodes)
+            for i in range(1, num_levels + 1):
                 df = get_n_columns(df, [f"ma_high_{i}", f"ma_low_{i}"], 1)
 
             df = get_n_columns(df, ["low", "high"], 1)
@@ -73,22 +172,65 @@ class Strategy:
             df["pair"] = pair
             df["open_long_any"] = False
             df["open_short_any"] = False
-            for i in range(1, len(params["envelopes"]) + 1):
+
+            # Determine number of envelope levels based on mode
+            mode = params.get("envelope_mode", "fixed")
+            if mode == "fixed":
+                num_levels = len(params["envelopes"])
+            elif mode == "dynamic_atr":
+                num_levels = len(params["atr_multipliers"])
+            elif mode == "dynamic_bollinger":
+                num_levels = len(params["bollinger_multipliers"])
+
+            # Determine if LONG/SHORT are allowed based on MA200 position
+            df["allow_long"] = np.where(
+                df["close"] > df["ma_200"],
+                "long" in self.typeActivatedAboveMA200,
+                "long" in self.typeActivatedBelowMA200
+            )
+            df["allow_short"] = np.where(
+                df["close"] > df["ma_200"],
+                "short" in self.typeActivatedAboveMA200,
+                "short" in self.typeActivatedBelowMA200
+            )
+
+            for i in range(1, num_levels + 1):
                 df[f"open_long_{i}"] = np.where(
                     (df["low"] <= df[f"ma_low_{i}"])
-                    & (df["n1_low"] > df[f"n1_ma_low_{i}"]),
+                    & (df["n1_low"] > df[f"n1_ma_low_{i}"])
+                    & df["allow_long"],
                     True,
                     False,
                 )
                 df[f"open_short_{i}"] = np.where(
                     (df['high'] >= df[f'ma_high_{i}'])
-                    & (df['n1_high'] < df[f'n1_ma_high_{i}']),
+                    & (df['n1_high'] < df[f'n1_ma_high_{i}'])
+                    & df["allow_short"],
                     True,
                     False,
                 )
 
-            df["open_long_any"] = df[[f"open_long_{i}" for i in range(1, len(params["envelopes"]) + 1)]].any(axis=1)
-            df["open_short_any"] = df[[f"open_short_{i}" for i in range(1, len(params["envelopes"]) + 1)]].any(axis=1)
+            df["open_long_any"] = df[[f"open_long_{i}" for i in range(1, num_levels + 1)]].any(axis=1)
+            df["open_short_any"] = df[[f"open_short_{i}" for i in range(1, num_levels + 1)]].any(axis=1)
+
+            # -- Partial exits or full exit at MA --
+            if self.use_partial_exit:
+                # Create partial exit signals for each envelope level
+                for i in range(1, num_levels + 1):
+                    df[f"partial_close_long_{i}"] = np.where(
+                        (df['high'] >= df[f'ma_high_{i}'])
+                        & (df['n1_high'] < df[f'n1_ma_high_{i}']),
+                        True,
+                        False,
+                    )
+                    df[f"partial_close_short_{i}"] = np.where(
+                        (df['low'] <= df[f'ma_low_{i}'])
+                        & (df['n1_low'] > df[f'n1_ma_low_{i}']),
+                        True,
+                        False,
+                    )
+
+            # Full exit at MA base (always available)
             df[f"close_long"] = np.where(
                 (df['high'] >= df['ma_base']),
                 True,
@@ -408,10 +550,10 @@ class Strategy:
                 position_weights = params[pair].get("position_weights", None)
                 if position_weights is None:
                     # Equal distribution if not specified
-                    num_envelopes = len(params[pair]["envelopes"])
+                    num_envelopes = self._get_num_levels(params[pair])
                     position_weights = [1.0 / num_envelopes] * num_envelopes
 
-                for i in range(1, len(params[pair]["envelopes"]) + 1):
+                for i in range(1, self._get_num_levels(params[pair]) + 1):
                     if pair in positions:
                         position = positions[pair]
                     if (position and position["side"] == "SHORT") or (
@@ -458,10 +600,10 @@ class Strategy:
                 position_weights = params[pair].get("position_weights", None)
                 if position_weights is None:
                     # Equal distribution if not specified
-                    num_envelopes = len(params[pair]["envelopes"])
+                    num_envelopes = self._get_num_levels(params[pair])
                     position_weights = [1.0 / num_envelopes] * num_envelopes
 
-                for i in range(1, len(params[pair]["envelopes"]) + 1):
+                for i in range(1, self._get_num_levels(params[pair]) + 1):
                     if pair in positions:
                         position = positions[pair]
                     # if (position and position["side"] == "LONG") or row[f"open_short_{i}"] == False or (pair in closed_pair):
