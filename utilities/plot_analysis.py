@@ -5,23 +5,35 @@ import datetime
 import numpy as np
 import random
 
-def plot_bar_by_month(df_days):
+def plot_bar_by_month(df_days, df_trades=None):
     custom_palette = {}
-    
+
     last_month = int(df_days.iloc[-1]['day'].month)
     last_year = int(df_days.iloc[-1]['day'].year)
-    
+
     current_month = int(df_days.iloc[0]['day'].month)
     current_year = int(df_days.iloc[0]['day'].year)
     current_year_array = []
     while current_year < last_year or current_month-1 != last_month:
         date_string = str(current_year) + "-" + str(current_month)
-        
+
         monthly_perf = (df_days.loc[date_string]['wallet'].iloc[-1] - df_days.loc[date_string]['wallet'].iloc[0]) / df_days.loc[date_string]['wallet'].iloc[0]
         monthly_row = {
             'date': str(datetime.date(1900, current_month, 1).strftime('%B')),
             'result': round(monthly_perf*100)
         }
+
+        # Calculate monthly trades statistics if df_trades is provided
+        if df_trades is not None:
+            monthly_trades = df_trades[(df_trades['close_date'].dt.year == current_year) &
+                                      (df_trades['close_date'].dt.month == current_month)]
+            monthly_row['total_trades'] = len(monthly_trades)
+            monthly_row['winning_trades'] = len(monthly_trades[monthly_trades['trade_result_pct'] > 0])
+            monthly_row['losing_trades'] = len(monthly_trades[monthly_trades['trade_result_pct'] <= 0])
+        else:
+            monthly_row['total_trades'] = 0
+            monthly_row['winning_trades'] = 0
+            monthly_row['losing_trades'] = 0
 
         current_year_array.append(monthly_row)
         custom_palette = {'green': 'g', 'red': 'r'}
@@ -30,23 +42,42 @@ def plot_bar_by_month(df_days):
             current_df['color'] = ['green' if r >= 0 else 'red' for r in current_df['result']]
             fig, ax_left = plt.subplots(figsize=(12, 6))
             g = sns.barplot(ax=ax_left, data=current_df,x='date',y='result', hue='color', legend=False, palette=custom_palette)
+
+            # Add percentage labels on top of bars
             for index, row in current_df.iterrows():
                 if row.result >= 0:
-                    g.text(row.name,row.result, '+'+str(round(row.result))+'%', color='black', ha="center", va="bottom")
+                    g.text(row.name, row.result, '+'+str(round(row.result))+'%', color='black', ha="center", va="bottom")
                 else:
-                    g.text(row.name,row.result, '-'+str(round(row.result))+'%', color='black', ha="center", va="top")
-            
+                    g.text(row.name, row.result, '-'+str(round(row.result))+'%', color='black', ha="center", va="top")
+
             year_result = (df_days.loc[str(current_year)]['wallet'].iloc[-1] - df_days.loc[str(current_year)]['wallet'].iloc[0]) / df_days.loc[str(current_year)]['wallet'].iloc[0]
 
-            g.set_title(str(current_year) + ' performance in % (cumulative: ' + str(round(year_result*100,2)) + '%)')
+            # Calculate yearly trades statistics if df_trades is provided
+            year_trades_str = ""
+            if df_trades is not None:
+                yearly_trades = df_trades[df_trades['close_date'].dt.year == current_year]
+                total_year_trades = len(yearly_trades)
+                winning_year_trades = len(yearly_trades[yearly_trades['trade_result_pct'] > 0])
+                losing_year_trades = len(yearly_trades[yearly_trades['trade_result_pct'] <= 0])
+                year_trades_str = f" | Trades: {total_year_trades} (W:{winning_year_trades} L:{losing_year_trades})"
+
+            g.set_title(str(current_year) + ' performance in % (cumulative: ' + str(round(year_result*100,2)) + '%' + year_trades_str + ')')
             g.set(xlabel=current_year, ylabel='performance %')
             ax_left.axhline(y=0, color='black', alpha=0.5)
 
-            print("----- " + str(current_year) +" Cumulative Performances: " + str(round(year_result*100,2)) + "% -----")
+            # Add monthly trades statistics below bars (after setting xlabel/ylabel to have proper spacing)
+            if df_trades is not None:
+                for index, row in current_df.iterrows():
+                    trades_text = f"T:{row.total_trades}\nW:{row.winning_trades} L:{row.losing_trades}"
+                    # Position below the x-axis using axes coordinates
+                    g.text(row.name, -0.15, trades_text, color='black', ha="center", va="top",
+                           fontsize=8, transform=g.get_xaxis_transform())
+
+            print("----- " + str(current_year) +" Cumulative Performances: " + str(round(year_result*100,2)) + "%" + year_trades_str + " -----")
             plt.show()
 
             current_year_array = []
-        
+
         current_month += 1
         if current_month > 12:
             if current_year == last_year:
